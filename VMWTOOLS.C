@@ -706,6 +706,24 @@ static void send_guest_info(void)
     }
     get_local_ip(ip, sizeof(ip));
 
+    /*
+     * Register tools version with the host (same commands vmtoolsd
+     * sends on channel connect): versiontype first, legacy fallback.
+     * Version number encoding: major*1000 + minor*10 + patch-ish
+     * decimal (12350 ~ tools 12.3.50 family); type 4 = open-vm-tools.
+     * Host acceptance is what flips vmrun checkToolsState to running.
+     */
+    if (rpc_out("tools.set.versiontype 13344 4", reply, sizeof(reply))) {
+        log_line("guestinfo versiontype sent");
+    } else {
+        log_line("guestinfo versiontype FAILED");
+    }
+    if (rpc_out("tools.set.version 13344", reply, sizeof(reply))) {
+        log_line("guestinfo version sent");
+    } else {
+        log_line("guestinfo version FAILED");
+    }
+
     if (ip[0] != '\0') {
         (void)snprintf(command, sizeof(command),
                        "info-set guestinfo.ip %s", ip);
@@ -951,11 +969,17 @@ int main(void)
                 /* Generic TCLO request: empty result (like ping cb). */
                 (void)msg_send(&tclo_chan, NULL, 0U);
             }
+        } else if (!msg_send(&tclo_chan, NULL, 0U)) {
+            /* Idle ping advances the host heartbeat value. */
+            log_line("TCLO heartbeat send FAILED, reopening");
+            (void)msg_close(&tclo_chan);
+            tclo_open = 0;
+            if (!open_tclo()) {
+                log_line("FATAL: TCLO reopen failed");
+                return 2;
+            }
+            continue;
         }
-        /* No unsolicited pings: the host polls this channel itself
-         * and empty guest sends make it reply "reset" every cycle.
-         * Heartbeat is the receive/reply cadence plus guestinfo
-         * RPC activity below. */
         now = time(NULL);
         if (info_sec > 0 && now - last_info >= info_sec) {
             send_guest_info();
