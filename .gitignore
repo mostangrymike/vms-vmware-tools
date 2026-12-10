@@ -1,0 +1,6 @@
+BUILD/
+*.OBJ
+*.EXE
+*.LIS
+*.MAP
+*.LOG
