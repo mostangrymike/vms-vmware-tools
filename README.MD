@@ -62,9 +62,11 @@ Starts a detached process named `VMWTOOLS` logging to
 `VMWTOOLS.LOG` (startup prints the created PID). Stop it with:
 
 ```text
-$ SHOW PROCESS VMWTOOLS   (note the PID)
-$ STOP/ID=<pid>
+$ @VMWTOOLS_SHUTDOWN.COM
 ```
+
+The shutdown procedure finds every process named `VMWTOOLS` and
+stops it by PID; it is safe to run when the daemon is not running.
 
 Configuration lives in settings files, layered user then project
 (project wins on conflict):
