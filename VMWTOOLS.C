@@ -24,18 +24,23 @@
  *   - Time sync: GETTIMEFULL host time vs local clock; sets VMS
  *     clock with $SETIME when drift exceeds 2 seconds (OPER priv)
  *
- * Configuration logicals (process):
- *   VMWTOOLS_HEARTBEAT   seconds between TCLO pings (default 5)
- *   VMWTOOLS_INFO        seconds between guestinfo updates (default 300)
- *   VMWTOOLS_TIMESYNC    seconds between time checks (default 60, 0=off)
- *   VMWTOOLS_ONCE        1 = single pass (probe+info+sync-check), exit
- *   VMWTOOLS_SETTIME     1 = allow $SETIME in ONCE mode (daemon always)
- *   VMWTOOLS_SHUTDOWN    DCL command to run on host shutdown message
- *   VMWTOOLS_DEBUG       1 = verbose backdoor tracing to stderr
+ * Configuration comes from settings files, layered user then project:
+ *   SYS$LOGIN:VMWTOOLS.DAT   user settings
+ *   VMWTOOLS.DAT             project settings (current directory)
+ * Process logicals VMWTOOLS_* remain as per-session overrides.
+ * Keys: HEARTBEAT (TCLO poll seconds, default 5),
+ * INFO (guestinfo update seconds, default 300),
+ * TIMESYNC (time-check seconds, default 60, 0=off),
+ * ONCE (1 = single pass, probe+info+sync-check, then exit),
+ * SETTIME (1 = allow $SETIME in ONCE mode; daemon always allows),
+ * SHUTDOWN (DCL command on host shutdown message, empty = log only),
+ * DEBUG (1 = verbose backdoor tracing to stderr),
+ * HOSTNAME (override guestinfo hostname, empty = $GETSYI node name).
  *
  * Limits: no ballooning, no SVGA, no vmxnet driver work, no
  * clipboard/drag-drop, no VMCI. Backdoor I/O port only.
  */
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -426,6 +431,184 @@ static int env_int(const char *name, int fallback)
     return *value != '\0' ? atoi(value) : fallback;
 }
 
+/* ------------------------------------------------------------------ */
+/* Settings files (layered SYS$LOGIN then project; logical overrides) */
+/* ------------------------------------------------------------------ */
+
+typedef struct vmw_config {
+    int heartbeat;
+    int info;
+    int timesync;
+    int once;
+    int settime;
+    int debug;
+    char shutdown_cmd[256];
+    char hostname[128];
+} vmw_config;
+
+static vmw_config cfg;
+static char config_diag[256];
+
+static void copy_text(char *output, size_t output_size, const char *text)
+{
+    (void)snprintf(output, output_size, "%s", text != NULL ? text : "");
+}
+
+static void config_diag_set(const char *path, unsigned long line,
+                            const char *reason)
+{
+    if (config_diag[0] == '\0') {
+        (void)snprintf(config_diag, sizeof(config_diag),
+                       "%s(%lu): %s", path, line, reason);
+    }
+}
+
+static void config_trim(char *text)
+{
+    char *start;
+    size_t length;
+
+    start = text;
+    while (*start != '\0' && isspace((unsigned char)*start)) {
+        ++start;
+    }
+    if (start != text) {
+        (void)memmove(text, start, strlen(start) + 1U);
+    }
+    length = strlen(text);
+    while (length > 0U && isspace((unsigned char)text[length - 1U])) {
+        text[--length] = '\0';
+    }
+}
+
+static int config_equal_ci(const char *left, const char *right)
+{
+    while (*left != '\0' && *right != '\0') {
+        if (toupper((unsigned char)*left) !=
+            toupper((unsigned char)*right)) {
+            return 0;
+        }
+        ++left;
+        ++right;
+    }
+    return *left == '\0' && *right == '\0';
+}
+
+static int config_int_value(const char *value, long minimum, long maximum,
+                            int *result)
+{
+    char *end;
+    long parsed;
+
+    parsed = strtol(value, &end, 10);
+    if (end == value || *end != '\0' || parsed < minimum ||
+        parsed > maximum) {
+        return 0;
+    }
+    *result = (int)parsed;
+    return 1;
+}
+
+static void config_apply_file(const char *path)
+{
+    FILE *file;
+    char line[512];
+    unsigned long line_number;
+
+    file = fopen(path, "r");
+    if (file == NULL) {
+        return;
+    }
+    line_number = 0UL;
+    while (fgets(line, sizeof(line), file) != NULL) {
+        char *equals;
+        char *key;
+        char *value;
+        int parsed;
+
+        ++line_number;
+        config_trim(line);
+        if (line[0] == '\0' || line[0] == '#' || line[0] == ';') {
+            continue;
+        }
+        equals = strchr(line, '=');
+        if (equals == NULL) {
+            config_diag_set(path, line_number, "expected key=value");
+            continue;
+        }
+        *equals = '\0';
+        key = line;
+        value = equals + 1;
+        config_trim(key);
+        config_trim(value);
+        parsed = 0;
+        if (config_equal_ci(key, "HEARTBEAT")) {
+            parsed = config_int_value(value, 1, 3600, &cfg.heartbeat);
+        } else if (config_equal_ci(key, "INFO")) {
+            parsed = config_int_value(value, 1, 86400, &cfg.info);
+        } else if (config_equal_ci(key, "TIMESYNC")) {
+            parsed = config_int_value(value, 0, 86400, &cfg.timesync);
+        } else if (config_equal_ci(key, "ONCE")) {
+            parsed = config_int_value(value, 0, 1, &cfg.once);
+        } else if (config_equal_ci(key, "SETTIME")) {
+            parsed = config_int_value(value, 0, 1, &cfg.settime);
+        } else if (config_equal_ci(key, "DEBUG")) {
+            parsed = config_int_value(value, 0, 1, &cfg.debug);
+        } else if (config_equal_ci(key, "SHUTDOWN")) {
+            copy_text(cfg.shutdown_cmd, sizeof(cfg.shutdown_cmd), value);
+            parsed = 1;
+        } else if (config_equal_ci(key, "HOSTNAME")) {
+            copy_text(cfg.hostname, sizeof(cfg.hostname), value);
+            parsed = 1;
+        } else {
+            config_diag_set(path, line_number, "unknown setting (ignored)");
+            continue;
+        }
+        if (!parsed) {
+            config_diag_set(path, line_number, "invalid value (ignored)");
+        }
+    }
+    (void)fclose(file);
+}
+
+static void config_load(void)
+{
+    cfg.heartbeat = 5;
+    cfg.info = 300;
+    cfg.timesync = 60;
+    cfg.once = 0;
+    cfg.settime = 0;
+    cfg.debug = 0;
+    cfg.shutdown_cmd[0] = '\0';
+    cfg.hostname[0] = '\0';
+    config_diag[0] = '\0';
+
+    config_apply_file("SYS$LOGIN:VMWTOOLS.DAT");
+    config_apply_file("VMWTOOLS.DAT");
+
+    /* Process logicals override both files (per-session experiments). */
+    cfg.heartbeat = env_int("VMWTOOLS_HEARTBEAT", cfg.heartbeat);
+    cfg.info = env_int("VMWTOOLS_INFO", cfg.info);
+    cfg.timesync = env_int("VMWTOOLS_TIMESYNC", cfg.timesync);
+    if (env_or("VMWTOOLS_ONCE", "")[0] == '1') {
+        cfg.once = 1;
+    }
+    if (env_or("VMWTOOLS_SETTIME", "")[0] == '1') {
+        cfg.settime = 1;
+    }
+    if (env_or("VMWTOOLS_DEBUG", "")[0] == '1') {
+        cfg.debug = 1;
+    }
+    if (env_or("VMWTOOLS_SHUTDOWN", "")[0] != '\0') {
+        copy_text(cfg.shutdown_cmd, sizeof(cfg.shutdown_cmd),
+                  env_or("VMWTOOLS_SHUTDOWN", ""));
+    }
+    if (env_or("VMWTOOLS_HOSTNAME", "")[0] != '\0') {
+        copy_text(cfg.hostname, sizeof(cfg.hostname),
+                  env_or("VMWTOOLS_HOSTNAME", ""));
+    }
+}
+
 static void log_line(const char *text)
 {
     time_t now;
@@ -507,7 +690,7 @@ static void send_guest_info(void)
 
     if (!syi_text(SYI$_NODENAME, hostname, sizeof(hostname))) {
         (void)snprintf(hostname, sizeof(hostname), "%s",
-                       env_or("VMWTOOLS_HOSTNAME", "VAXA"));
+                       cfg.hostname[0] != '\0' ? cfg.hostname : "VAXA");
     }
     if (!syi_text(SYI$_VERSION, version, sizeof(version))) {
         (void)snprintf(version, sizeof(version), "%s", __VMS_VERSION);
@@ -660,12 +843,16 @@ int main(void)
     time_t last_sync;
     char message[256];
 
-    vmw_debug = env_or("VMWTOOLS_DEBUG", "")[0] == '1';
-    heartbeat_sec = env_int("VMWTOOLS_HEARTBEAT", 5);
-    info_sec = env_int("VMWTOOLS_INFO", 300);
-    timesync_sec = env_int("VMWTOOLS_TIMESYNC", 60);
-    once = env_or("VMWTOOLS_ONCE", "")[0] == '1';
-    allow_set = !once || env_or("VMWTOOLS_SETTIME", "")[0] == '1';
+    config_load();
+    if (config_diag[0] != '\0') {
+        (void)printf("VMWTOOLS-W-CONFIG, %s\n", config_diag);
+    }
+    vmw_debug = cfg.debug;
+    heartbeat_sec = cfg.heartbeat;
+    info_sec = cfg.info;
+    timesync_sec = cfg.timesync;
+    once = cfg.once;
+    allow_set = !once || cfg.settime;
     if (heartbeat_sec < 1) {
         heartbeat_sec = 5;
     }
@@ -755,7 +942,7 @@ int main(void)
                 const char *cmd;
 
                 (void)msg_send(&tclo_chan, (const unsigned char *)"1", 1U);
-                cmd = env_or("VMWTOOLS_SHUTDOWN", "");
+                cmd = cfg.shutdown_cmd;
                 if (*cmd != '\0') {
                     log_line("running VMWTOOLS_SHUTDOWN command");
                     (void)system(cmd);

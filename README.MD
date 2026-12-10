@@ -66,24 +66,39 @@ $ SHOW PROCESS VMWTOOLS   (note the PID)
 $ STOP/ID=<pid>
 ```
 
-Configuration logicals (all optional, define before startup):
+Configuration lives in settings files, layered user then project
+(project wins on conflict):
 
-| Logical | Meaning | Default |
+```text
+SYS$LOGIN:VMWTOOLS.DAT   user settings
+VMWTOOLS.DAT             project settings (current directory)
+```
+
+Keys are `key=value` lines (`#` comments allowed):
+
+| Key | Meaning | Default |
 | --- | --- | --- |
-| `VMWTOOLS_HEARTBEAT` | TCLO ping interval, seconds | 5 |
-| `VMWTOOLS_INFO` | guestinfo update interval, seconds | 300 |
-| `VMWTOOLS_TIMESYNC` | time-sync check interval, seconds (0=off) | 60 |
-| `VMWTOOLS_ONCE` | 1 = single pass then exit | (unset) |
-| `VMWTOOLS_SETTIME` | 1 = allow clock set in ONCE mode | (unset) |
-| `VMWTOOLS_SHUTDOWN` | DCL command on host shutdown message | (unset) |
-| `VMWTOOLS_DEBUG` | 1 = verbose backdoor tracing to stderr | (unset) |
+| `HEARTBEAT` | TCLO poll interval, seconds | 5 |
+| `INFO` | guestinfo update interval, seconds | 300 |
+| `TIMESYNC` | time-sync check interval, seconds (0=off) | 60 |
+| `ONCE` | 1 = single pass then exit | 0 |
+| `SETTIME` | 1 = allow clock set in ONCE mode | 0 |
+| `SHUTDOWN` | DCL command on host shutdown message | (empty = log only) |
+| `DEBUG` | 1 = verbose backdoor tracing to stderr | 0 |
+| `HOSTNAME` | override guestinfo hostname (empty = node name) | (empty) |
+
+Process logicals `VMWTOOLS_HEARTBEAT`, `VMWTOOLS_INFO`,
+`VMWTOOLS_TIMESYNC`, `VMWTOOLS_ONCE`, `VMWTOOLS_SETTIME`,
+`VMWTOOLS_SHUTDOWN`, `VMWTOOLS_DEBUG`, `VMWTOOLS_HOSTNAME` still
+override both files for per-session experiments. Invalid lines are
+ignored with a one-line `VMWTOOLS-W-CONFIG` diagnostic at startup.
 
 ## Limits
 
 - No memory ballooning, SVGA graphics, VMXNET3 driver work,
   clipboard/drag-and-drop, or VMCI — backdoor I/O port only.
-- Host shutdown handling is log-only unless `VMWTOOLS_SHUTDOWN`
-  names an explicit DCL command.
+- Host shutdown handling is log-only unless `SHUTDOWN` in the
+  settings file names an explicit DCL command.
 - Time sync sets the system clock on drift >2s when OPER privilege
   is held; otherwise it only logs the delta.
 

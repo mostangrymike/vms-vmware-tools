@@ -1,0 +1,11 @@
+# VMWTOOLS project settings
+# Layered over SYS$LOGIN:VMWTOOLS.DAT (project file wins on conflict).
+# Uncomment and edit; defaults shown. Process logicals VMWTOOLS_*
+# still override both files for per-session experiments.
+#HEARTBEAT=5
+#INFO=300
+#TIMESYNC=60
+#ONCE=0
+#DEBUG=0
+#HOSTNAME=
+#SHUTDOWN=

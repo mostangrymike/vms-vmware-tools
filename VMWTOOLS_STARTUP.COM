@@ -4,12 +4,9 @@ $! Run from a privileged account or after SET PROCESS/PRIVILEGES=ALL.
 $! Time sync ($SETIME) requires OPER privilege; heartbeat, TCLO,
 $! and guestinfo work without it.
 $!
-$! Optional logicals (define before running this procedure):
-$!   VMWTOOLS_HEARTBEAT   TCLO ping interval seconds (default 5)
-$!   VMWTOOLS_INFO        guestinfo interval seconds (default 300)
-$!   VMWTOOLS_TIMESYNC    time-sync check interval seconds (default 60)
-$!   VMWTOOLS_SHUTDOWN    DCL command on host shutdown message
-$!   VMWTOOLS_DEBUG       1 = verbose backdoor tracing
+$! Configuration lives in settings files (SYS$LOGIN:VMWTOOLS.DAT
+$! layered under this directory's VMWTOOLS.DAT); see README.MD.
+$! Process logicals VMWTOOLS_* still override per session.
 $ SET PROCESS/PRIVILEGES=ALL
 $ SAVED_DEFAULT = F$ENVIRONMENT("DEFAULT")
 $ PROCEDURE = F$ENVIRONMENT("PROCEDURE")
